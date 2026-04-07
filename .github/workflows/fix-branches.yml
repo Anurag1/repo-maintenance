@@ -1,0 +1,48 @@
+name: Fix Default Branches
+
+on:
+  workflow_dispatch:
+
+jobs:
+  fix-branches:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Install GitHub CLI
+        run: |
+          sudo apt update
+          sudo apt install gh -y
+
+      - name: Authenticate GH CLI
+        run: echo "${{ secrets.GH_TOKEN }}" | gh auth login --with-token
+
+      - name: Fix Repositories
+        run: |
+          USERNAME=$(gh api user -q .login)
+
+          gh repo list $USERNAME --limit 1000 --json name,defaultBranchRef 
+          | jq -r '.[] | select(.defaultBranchRef == null or .defaultBranchRef.name != "main") | .name' 
+          | while read REPO; do
+
+            echo "Processing $REPO"
+
+            gh repo clone "$USERNAME/$REPO"
+            cd "$REPO" || continue
+
+            if git show-ref --verify --quiet refs/heads/master; then
+              git branch -m master main
+              git push -u origin main
+              git push origin --delete master
+            fi
+
+            if ! git show-ref --verify --quiet refs/heads/main; then
+              git checkout -b main
+              git push -u origin main
+            fi
+
+            gh api -X PATCH "repos/$USERNAME/$REPO" -f default_branch=main
+
+            cd ..
+            rm -rf "$REPO"
+
+          done
